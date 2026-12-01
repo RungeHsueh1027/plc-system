@@ -1,0 +1,1756 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PLC 階梯圖模擬與系統操作介面</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        
+        body { 
+            font-family: 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif; 
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        
+        /* 提升觸控裝置與 iPad 體驗 */
+        * { -webkit-tap-highlight-color: transparent; }
+        button, select, .grid-cell, .cursor-pointer { touch-action: manipulation; }
+        .select-none { user-select: none; -webkit-user-select: none; }
+
+        /* 階梯圖網格樣式 - 淺色質感 */
+        .grid-cell {
+            position: relative;
+            cursor: pointer;
+            transition: background-color 0.15s ease-in-out;
+        }
+        .grid-cell:hover { background-color: #f1f5f9; }
+        
+        /* 導電線路顏色 */
+        .wire { background-color: #cbd5e1; transition: background-color 0.1s, box-shadow 0.1s; }
+        .wire.powered { 
+            background-color: #10b981; 
+            box-shadow: 0 0 8px rgba(16, 185, 129, 0.7); 
+        }
+        .text-powered { 
+            color: #059669 !important; 
+            font-weight: 700;
+            text-shadow: 0 0 3px rgba(16, 185, 129, 0.3); 
+        }
+
+        /* 動畫元件樣式 */
+        .conveyor-belt {
+            background-image: repeating-linear-gradient(45deg, #cbd5e1, #cbd5e1 10px, #94a3b8 10px, #94a3b8 20px);
+            animation: moveBelt 1s linear infinite;
+            animation-play-state: paused;
+        }
+        .conveyor-belt.running { animation-play-state: running; }
+        @keyframes moveBelt {
+            0% { background-position: 0 0; }
+            100% { background-position: 28px 0; }
+        }
+
+        /* 自訂細微捲軸 */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col select-none bg-slate-50 text-slate-800">
+
+    <!-- 頂部導覽列 (淺色現代高科技感) -->
+    <header class="bg-white border-b border-slate-200 px-5 py-3 shadow-sm flex items-center justify-between shrink-0 z-20">
+        <div class="flex items-center gap-3">
+            <div class="p-2 bg-blue-50 text-blue-600 rounded-lg border border-blue-100 shadow-sm">
+                <i data-lucide="cpu" class="w-6 h-6"></i>
+            </div>
+            <div>
+                <h1 class="text-lg font-bold text-slate-900 tracking-wide flex items-center gap-2">
+                    PLC 階梯圖控制系統介面
+                    <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">v1.5 Light</span>
+                </h1>
+                <p class="text-xs text-slate-500">可程式邏輯控制器線上模擬與自動化教學平台</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <!-- 運轉狀態 Switch -->
+            <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 shadow-inner">
+                <button id="btn-stop" class="px-4 py-1.5 rounded-lg text-xs font-bold bg-rose-500 text-white shadow-sm transition-all flex items-center gap-1" onclick="setMode('STOP')">
+                    <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i> STOP
+                </button>
+                <button id="btn-run" class="px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1" onclick="setMode('RUN')">
+                    <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i> RUN
+                </button>
+            </div>
+
+            <div class="h-6 w-[1px] bg-slate-200"></div>
+
+            <!-- 開啟/儲存/任務 -->
+            <button onclick="loadFromFile()" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm flex items-center gap-1.5">
+                <i data-lucide="folder-open" class="w-3.5 h-3.5 text-purple-600"></i> 開啟
+            </button>
+            <button onclick="saveToFile()" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-50 transition-all shadow-sm flex items-center gap-1.5">
+                <i data-lucide="save" class="w-3.5 h-3.5 text-emerald-600"></i> 儲存
+            </button>
+            <button onclick="showTaskInfo()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold shadow-sm flex items-center gap-1.5 transition-colors">
+                <i data-lucide="help-circle" class="w-3.5 h-3.5"></i> 任務說明
+            </button>
+            <input type="file" id="file-upload" accept=".json" class="hidden" onchange="handleFileUpload(event)">
+        </div>
+    </header>
+
+    <!-- 主體區域 -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- 左側：情境動畫與 I/O 監控 (40% 寬) -->
+        <aside class="w-[42%] flex flex-col border-r border-slate-200 bg-white z-10 relative shadow-sm">
+            
+            <!-- 情境選擇器面板 -->
+            <div class="bg-slate-50/80 border-b border-slate-200 p-3 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2 w-full">
+                    <i data-lucide="layers" class="w-4 h-4 text-slate-500 shrink-0"></i>
+                    <select id="scenario-select" class="w-full bg-white text-slate-800 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer shadow-sm" onchange="changeScenario()">
+                        <option value="traffic">🚦 紅綠燈系統 (Traffic Light System)</option>
+                        <option value="door">🚪 鐵捲門控制 (Roller Door Controller)</option>
+                        <option value="conveyor">📦 輸送帶物料偵測 (Conveyor Sensor)</option>
+                        <option value="sorting">🔀 物料分類系統 (Material Sorting System)</option>
+                        <option value="egg">🥚 雞蛋檢測分裝機 (Egg Crack Detector)</option>
+                        <option value="parking">🚗 停車場計數管理 (Parking Lot Manager)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- 情境動畫區 (明亮背景) -->
+            <div class="flex-1 relative overflow-hidden bg-slate-100/60 flex items-center justify-center p-4">
+                
+                <!-- 1. 紅綠燈情境 -->
+                <div id="scene-traffic" class="scene-container flex items-center justify-center w-full h-full relative hidden">
+                    <div class="absolute right-12 top-0 w-3 h-full bg-slate-300 shadow-inner rounded-b"></div>
+                    <div class="absolute right-12 top-16 w-1/2 h-3 bg-slate-300 shadow-inner rounded-l-lg"></div>
+                    <div class="bg-white p-5 rounded-3xl shadow-lg border border-slate-200 flex flex-row gap-5 z-10 relative -mt-8">
+                        <div id="tl-red" class="w-16 h-16 rounded-full bg-slate-200 border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs text-slate-400">Y0</div>
+                        <div id="tl-yellow" class="w-16 h-16 rounded-full bg-slate-200 border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs text-slate-400">Y1</div>
+                        <div id="tl-green" class="w-16 h-16 rounded-full bg-slate-200 border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs text-slate-400">Y2</div>
+                    </div>
+                    <div class="absolute bottom-3 right-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200 z-10">
+                        <p class="font-bold text-slate-700 border-b pb-1 mb-1">燈號對應</p>
+                        <p>Y0: 紅燈 | Y1: 黃燈 | Y2: 綠燈</p>
+                    </div>
+                </div>
+
+                <!-- 2. 鐵捲門情境 -->
+                <div id="scene-door" class="scene-container hidden w-full h-full relative flex items-center justify-center">
+                    <div class="relative w-56 h-64 border-x-8 border-t-8 border-slate-700 bg-slate-900 shadow-md flex flex-col justify-start items-center rounded-t-md overflow-hidden">
+                        <div id="roller-door" class="w-full border-b-4 border-slate-400 shadow-md transition-all duration-100" style="height: 100%; background-image: repeating-linear-gradient(to bottom, #e2e8f0, #e2e8f0 6px, #94a3b8 6px, #94a3b8 12px);"></div>
+                        
+                        <!-- 極限開關狀態 -->
+                        <div class="absolute top-2 right-2 bg-white/90 backdrop-blur px-1.5 py-1 rounded shadow-sm border border-slate-200 flex items-center gap-1">
+                            <div id="door-ls-up" class="w-2.5 h-2.5 rounded-full bg-slate-300"></div><span class="text-[10px] font-bold text-slate-700">X2 (上限)</span>
+                        </div>
+                        <div class="absolute bottom-2 right-2 bg-white/90 backdrop-blur px-1.5 py-1 rounded shadow-sm border border-slate-200 flex items-center gap-1">
+                            <div id="door-ls-down" class="w-2.5 h-2.5 rounded-full bg-slate-300"></div><span class="text-[10px] font-bold text-slate-700">X3 (下限)</span>
+                        </div>
+                    </div>
+                    
+                    <!-- 手動操作面板 -->
+                    <div class="absolute right-4 top-1/2 -translate-y-1/2 bg-white p-3 rounded-xl shadow-md flex flex-col gap-2 border border-slate-200 z-20">
+                        <div class="flex flex-col items-center gap-1 mb-1 pb-2 border-b border-slate-100">
+                            <div id="door-light-up" class="w-5 h-5 rounded-full bg-slate-200 border border-slate-300"></div>
+                            <span class="text-[10px] font-bold text-slate-500">Y2 綠燈</span>
+                        </div>
+                        <button onpointerdown="setInput('X0', true)" onpointerup="setInput('X0', false)" onpointerleave="setInput('X0', false)" oncontextmenu="event.preventDefault()" class="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow active:scale-95 transition-all select-none">
+                            X0 向上按鈕
+                        </button>
+                        <button onpointerdown="setInput('X1', true)" onpointerup="setInput('X1', false)" onpointerleave="setInput('X1', false)" oncontextmenu="event.preventDefault()" class="px-3 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-lg shadow active:scale-95 transition-all select-none">
+                            X1 向下按鈕
+                        </button>
+                        <div class="flex flex-col items-center gap-1 mt-1 pt-2 border-t border-slate-100">
+                            <div id="door-light-down" class="w-5 h-5 rounded-full bg-slate-200 border border-slate-300"></div>
+                            <span class="text-[10px] font-bold text-slate-500">Y3 黃燈</span>
+                        </div>
+                    </div>
+
+                    <div class="absolute bottom-3 left-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200">
+                        <p class="font-bold text-slate-700 border-b pb-1 mb-1">硬體配置</p>
+                        <p>Y0: 向上馬達 | Y1: 向下馬達</p>
+                        <p>X2: 上限位 | X3: 下限位</p>
+                    </div>
+                </div>
+
+                <!-- 3. 輸送帶情境 -->
+                <div id="scene-conveyor" class="scene-container hidden w-full h-full relative">
+                    <div class="absolute top-1/2 left-0 w-full h-16 -mt-8">
+                        <div id="belt" class="w-full h-full conveyor-belt shadow-inner border-y-2 border-slate-400"></div>
+                        <div id="sensor-beam" class="absolute top-0 left-1/2 w-0.5 h-full bg-rose-500/40 hidden"></div>
+                        <div class="absolute -top-7 left-1/2 -ml-3 w-6 h-6 bg-white rounded-lg flex items-center justify-center border border-slate-300 shadow-sm z-10">
+                            <div id="sensor-light" class="w-2.5 h-2.5 rounded-full bg-slate-300 transition-colors"></div>
+                        </div>
+                        <div class="absolute -bottom-6 left-1/2 -ml-8 text-[11px] font-bold text-slate-600 bg-white/80 px-1.5 py-0.5 rounded border border-slate-200">X0 感測器</div>
+                        <div id="box" class="absolute top-1 left-0 w-12 h-12 bg-amber-500 border-2 border-amber-700 rounded-lg shadow-md z-0 transition-transform duration-75" style="transform: translateX(0px);">
+                            <div class="w-full h-full flex items-center justify-center text-amber-900"><i data-lucide="package" class="w-6 h-6"></i></div>
+                        </div>
+                    </div>
+                    <div class="absolute bottom-3 right-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200">
+                        <p>Y0: 帶動馬達 | X0: 物料感測器</p>
+                    </div>
+                </div>
+
+                <!-- 4. 物料分類情境 -->
+                <div id="scene-sorting" class="scene-container hidden w-full h-full relative overflow-hidden">
+                    <div class="absolute top-1/2 left-0 w-1/2 h-16 -mt-8 border-y-2 border-slate-400 z-0">
+                        <div id="sorting-belt-main" class="w-full h-full conveyor-belt shadow-inner"></div>
+                    </div>
+                    <div class="absolute top-1/2 left-1/2 w-1/2 h-16 -mt-8 border-y-2 border-slate-400 z-0">
+                        <div id="sorting-belt-a" class="w-full h-full conveyor-belt shadow-inner"></div>
+                        <div class="absolute right-4 bottom-2 text-slate-500 font-bold text-xs"><i data-lucide="arrow-right" class="w-4 h-4 inline"></i> 大型件</div>
+                    </div>
+                    <div class="absolute top-1/2 left-1/2 w-[60%] h-16 mt-0 border-y-2 border-slate-400 z-0 origin-top-left rotate-[15deg]">
+                        <div id="sorting-belt-b" class="w-full h-full conveyor-belt shadow-inner"></div>
+                        <div class="absolute right-8 bottom-2 text-slate-500 font-bold text-xs"><i data-lucide="arrow-down-right" class="w-4 h-4 inline"></i> 小型件</div>
+                    </div>
+                    <div id="sorting-gate" class="absolute top-1/2 left-1/2 w-2 h-16 bg-blue-600 origin-top shadow-md -mt-8 transition-all duration-300 z-20 rounded-full border border-blue-800"></div>
+
+                    <div class="absolute top-1/2 left-1/3 w-0.5 h-20 bg-rose-500/20 -mt-10 z-10 border-x border-rose-500/40"></div>
+                    <div class="absolute top-1/2 left-1/3 -mt-14 -ml-4 flex items-center gap-1 bg-white/90 backdrop-blur rounded px-1.5 py-0.5 shadow-sm border border-slate-200">
+                        <span class="text-[10px] font-bold text-slate-600">X1(高)</span>
+                        <div id="sensor-x1-light" class="w-2.5 h-2.5 rounded-full bg-slate-300 border border-slate-400"></div>
+                    </div>
+                    <div class="absolute top-1/2 left-1/3 mt-10 -ml-4 flex items-center gap-1 bg-white/90 backdrop-blur rounded px-1.5 py-0.5 shadow-sm border border-slate-200">
+                        <span class="text-[10px] font-bold text-slate-600">X0(低)</span>
+                        <div id="sensor-x0-light" class="w-2.5 h-2.5 rounded-full bg-slate-300 border border-slate-400"></div>
+                    </div>
+
+                    <div id="sorting-box" class="absolute top-1/2 left-0 w-12 bg-amber-500 border-2 border-amber-700 rounded-lg shadow-md z-30 flex flex-col justify-end overflow-hidden" style="height: 48px; margin-top: -24px; transform: translate(0px, 0px);">
+                        <div class="w-full h-full flex items-center justify-center text-amber-900"><i data-lucide="package" class="w-6 h-6"></i></div>
+                    </div>
+
+                    <div class="absolute bottom-3 right-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200 z-40">
+                        <p class="font-bold border-b pb-1 mb-1 text-slate-700">I/O 對應</p>
+                        <p>Y0: 啟動馬達 | Y1: 分流閘門</p>
+                        <p>X0: 低位感應 | X1: 高位感應</p>
+                    </div>
+                </div>
+
+                <!-- 5. 雞蛋裂痕檢測與分裝機 -->
+                <div id="scene-egg" class="scene-container hidden w-full h-full relative overflow-hidden">
+                    <div class="absolute top-1/2 left-0 w-full h-12 -mt-6 border-y-2 border-slate-400 z-0">
+                        <div id="egg-belt-main" class="w-full h-full conveyor-belt shadow-inner"></div>
+                    </div>
+                    
+                    <div class="absolute top-1/2 left-[45%] -translate-x-1/2 w-16 h-16 mt-6 border-2 border-slate-300 bg-white rounded-b-xl shadow-inner z-0 flex flex-col items-center justify-center">
+                        <span class="text-[10px] text-slate-400 font-bold">淘汰區</span>
+                    </div>
+
+                    <div id="egg-pusher" class="absolute top-1/2 left-[45%] w-3 h-10 bg-blue-500 border border-blue-700 origin-top -mt-16 z-20 transition-transform duration-200 shadow-sm rounded-b-sm" style="transform: translateX(-50%) scaleY(1);"></div>
+
+                    <div class="absolute top-1/2 left-[45%] -translate-x-1/2 -mt-[80px] flex flex-col gap-1 bg-white/90 backdrop-blur p-1.5 rounded-lg shadow-sm border border-slate-200 z-30">
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-[9px] font-bold text-slate-600 w-10">X0(有蛋)</span>
+                            <div id="egg-x0-light" class="w-2.5 h-2.5 rounded-full bg-slate-300 shadow-inner"></div>
+                        </div>
+                        <div class="flex items-center gap-1.5 border-t border-slate-100 pt-1 mt-0.5">
+                            <span class="text-[9px] font-bold text-slate-600 w-10">X1(裂痕)</span>
+                            <div id="egg-x1-light" class="w-2.5 h-2.5 rounded-full bg-slate-300 shadow-inner"></div>
+                        </div>
+                    </div>
+                    <div class="absolute top-1/2 left-[45%] -translate-x-1/2 w-0.5 h-16 bg-rose-500/20 -mt-6 z-10 transition-colors" id="egg-sensor-beam"></div>
+
+                    <div id="the-egg" class="absolute top-1/2 left-0 w-[22px] h-[30px] bg-amber-100 border-2 border-amber-500 shadow-sm z-10 flex items-center justify-center overflow-hidden" style="border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; margin-top: -15px; transform: translate(-30px, 0px);">
+                        <i id="egg-crack" data-lucide="zap" class="w-3.5 h-3.5 text-amber-600 hidden"></i>
+                    </div>
+
+                    <div id="egg-box-container" class="absolute top-1/2 right-[10%] w-16 h-14 -mt-8 border-2 border-amber-600 bg-amber-50 shadow-md z-20 flex flex-col items-center justify-center rounded-lg transition-transform">
+                        <i data-lucide="package-open" class="w-6 h-6 text-amber-700"></i>
+                        <div class="bg-amber-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full mt-0.5 shadow-sm">
+                            <span id="egg-box-count">0</span> / 5
+                        </div>
+                    </div>
+
+                    <div class="absolute bottom-3 right-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200 z-40 max-w-[160px]">
+                        <p class="font-bold border-b pb-1 mb-1 text-slate-700">I/O 對應</p>
+                        <p><span class="font-bold text-slate-700">Y0:</span> 主傳送帶 | <span class="font-bold text-slate-700">Y1:</span> 氣壓推桿</p>
+                        <p><span class="font-bold text-slate-700">Y2:</span> 裝箱馬達 | <span class="font-bold text-rose-600">X0/X1:</span> 感測器</p>
+                    </div>
+                </div>
+
+                <!-- 6. 停車場情境 -->
+                <div id="scene-parking" class="scene-container hidden w-full h-full relative flex flex-col items-center justify-center">
+                    <div class="w-3/4 h-48 border-2 border-dashed border-slate-300 rounded-2xl relative flex items-center justify-center bg-white shadow-sm">
+                        <div class="absolute left-0 top-1/2 -mt-2 w-10 h-14 bg-slate-800 rounded-r-lg z-10 flex flex-col items-center justify-center gap-2">
+                            <div id="gate-light" class="w-3 h-3 rounded-full bg-emerald-900"></div>
+                        </div>
+                        <div id="gate-bar" class="absolute left-5 top-1/2 w-32 h-2.5 bg-rose-500 origin-left transition-transform duration-500 border border-rose-700 z-20 shadow-md" style="transform: rotate(0deg);"></div>
+                        <div class="text-5xl font-bold text-slate-800 mono tracking-wider" id="parking-display">00</div>
+                        <div class="absolute top-3 right-4 flex items-center gap-2 bg-slate-50 px-2 py-1 rounded-lg border border-slate-200">
+                            <span class="text-xs font-bold text-slate-600">滿車燈 (Y0)</span>
+                            <div id="parking-full-light" class="w-3.5 h-3.5 rounded-full bg-slate-300 border border-slate-400"></div>
+                        </div>
+                    </div>
+                    <div class="mt-6 flex gap-3">
+                        <button onpointerdown="setInput('X0', true)" onpointerup="setInput('X0', false)" onpointerleave="setInput('X0', false)" oncontextmenu="event.preventDefault()" class="px-4 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-xl shadow-sm hover:bg-blue-100 font-bold text-xs active:scale-95 transition-all flex items-center gap-1">
+                            <i data-lucide="arrow-right-circle" class="w-4 h-4"></i> 車輛進入 (X0)
+                        </button>
+                        <button onpointerdown="setInput('X1', true)" onpointerup="setInput('X1', false)" onpointerleave="setInput('X1', false)" oncontextmenu="event.preventDefault()" class="px-4 py-2 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl shadow-sm hover:bg-emerald-100 font-bold text-xs active:scale-95 transition-all flex items-center gap-1">
+                            <i data-lucide="arrow-left-circle" class="w-4 h-4"></i> 車輛離開 (X1)
+                        </button>
+                    </div>
+                    <div class="absolute bottom-3 right-3 text-[11px] text-slate-500 bg-white/90 backdrop-blur p-2.5 rounded-lg shadow-sm border border-slate-200">
+                        <p>X0: 入口 | X1: 出口 | Y0: 滿車燈 | Y1: 閘欄</p>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- I/O 狀態監控面板 (淺色明亮面板) -->
+            <div class="h-60 border-t border-slate-200 bg-slate-50/80 p-3.5 flex flex-col gap-3 shrink-0 overflow-y-auto">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-bold text-slate-700 flex items-center gap-1.5 uppercase tracking-wider">
+                        <i data-lucide="activity" class="w-4 h-4 text-blue-600"></i> I/O 暫存器狀態監控
+                    </h3>
+                    <span class="text-[10px] text-slate-400">可直接點擊 X 輸入開關切換</span>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <!-- 輸入 (X) -->
+                    <div class="bg-white p-2.5 rounded-xl shadow-sm border border-slate-200">
+                        <div class="text-[11px] font-bold text-slate-500 mb-1.5 border-b pb-1 flex justify-between">
+                            <span>輸入接點 (X)</span>
+                            <span class="text-[9px] text-slate-400">DI</span>
+                        </div>
+                        <div class="grid grid-cols-4 gap-2" id="panel-x"></div>
+                    </div>
+                    <!-- 輸出 (Y) -->
+                    <div class="bg-white p-2.5 rounded-xl shadow-sm border border-slate-200">
+                        <div class="text-[11px] font-bold text-slate-500 mb-1.5 border-b pb-1 flex justify-between">
+                            <span>輸出繼電器 (Y)</span>
+                            <span class="text-[9px] text-slate-400">DO</span>
+                        </div>
+                        <div class="grid grid-cols-4 gap-2" id="panel-y"></div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <!-- 計時器 (T) -->
+                    <div class="bg-white p-2.5 rounded-xl shadow-sm border border-slate-200 flex flex-col max-h-32">
+                        <div class="text-[11px] font-bold text-slate-500 mb-1.5 border-b pb-1 flex justify-between items-center shrink-0">
+                            <span>計時器 (T) - 100ms</span>
+                            <button onclick="addRegister('T')" class="text-[10px] bg-blue-50 text-blue-600 hover:bg-blue-100 px-1.5 py-0.5 rounded font-bold transition-colors" title="新增計時器">+ 新增</button>
+                        </div>
+                        <div class="flex flex-col gap-1 text-xs mono overflow-y-auto pr-1" id="panel-t"></div>
+                    </div>
+                    <!-- 計數 (C) / 暫存 (D) -->
+                    <div class="bg-white p-2.5 rounded-xl shadow-sm border border-slate-200 flex flex-col max-h-32">
+                        <div class="text-[11px] font-bold text-slate-500 mb-1.5 border-b pb-1 flex justify-between items-center shrink-0">
+                            <span>計數(C) / 暫存(D)</span>
+                            <div class="flex gap-1">
+                                <button onclick="addRegister('C')" class="text-[10px] bg-emerald-50 text-emerald-600 hover:bg-emerald-100 px-1.5 py-0.5 rounded font-bold transition-colors" title="新增計數器">+C</button>
+                                <button onclick="addRegister('D')" class="text-[10px] bg-indigo-50 text-indigo-600 hover:bg-indigo-100 px-1.5 py-0.5 rounded font-bold transition-colors" title="新增暫存器">+D</button>
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-1 text-xs mono overflow-y-auto pr-1" id="panel-c"></div>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 右側：階梯圖編輯器 (58% 寬) -->
+        <section class="w-[58%] bg-slate-100/50 flex flex-col relative">
+            <div class="p-3 bg-white border-b border-slate-200 flex justify-between items-center shadow-sm z-10">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="git-merge" class="w-4 h-4 text-blue-600"></i>
+                    <span class="text-xs font-bold text-slate-800 uppercase tracking-wider">階梯圖邏輯編輯器 (Ladder Logic Canvas)</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="clearGrid()" class="px-2.5 py-1 bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold hover:bg-slate-200 transition-colors">
+                        清除畫布
+                    </button>
+                    <button onclick="loadExample()" class="hidden px-2.5 py-1 bg-blue-50 border border-blue-200 text-blue-700 rounded-lg text-xs font-bold hover:bg-blue-100 transition-colors">
+                        載入預設邏輯
+                    </button>
+                </div>
+            </div>
+
+            <!-- 畫布區域 (紙張質感畫布) -->
+            <div class="flex-1 p-5 overflow-auto relative bg-slate-100">
+                <div id="ladder-board" class="w-full bg-white border border-slate-300 rounded-xl shadow-md flex flex-col select-none relative overflow-hidden">
+                    <!-- 電源軌與網格由 JS 動態建立 -->
+                </div>
+                <div class="mt-3 flex items-center justify-between text-[11px] text-slate-500 px-1">
+                    <span>💡 點擊任意網格即可編輯或加入邏輯元件。最後一欄為輸出線圈。</span>
+                    <span class="flex items-center gap-2">
+                        <span class="inline-block w-2 h-2 rounded-full bg-rose-500"></span> +24V
+                        <span class="inline-block w-2 h-2 rounded-full bg-blue-500"></span> 0V GND
+                    </span>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 元件選擇編輯 Modal -->
+    <div id="editor-modal" class="fixed inset-0 bg-slate-900/40 hidden items-center justify-center z-[60] backdrop-blur-sm">
+        <div class="bg-white rounded-2xl shadow-2xl w-96 overflow-hidden border border-slate-200 transform transition-all">
+            <div class="bg-slate-900 px-4 py-3.5 flex justify-between items-center text-white">
+                <h3 class="font-bold text-sm flex items-center gap-2"><i data-lucide="edit-3" class="w-4 h-4 text-blue-400"></i> 設定 PLC 元件參數</h3>
+                <button onclick="closeModal()" class="hover:text-slate-300 transition-colors"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div class="p-5 flex flex-col gap-4">
+                
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1.5">元件類型</label>
+                    <div class="grid grid-cols-3 gap-2" id="modal-types">
+                        <!-- JS 動態渲染 -->
+                    </div>
+                </div>
+
+                <div id="modal-var-section">
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label class="block text-xs font-bold text-slate-500">變數名稱 (Address)</label>
+                        <button type="button" id="btn-modal-add-var" onclick="addVarFromModal()" class="hidden text-[10px] bg-blue-50 text-blue-600 hover:bg-blue-100 border border-blue-200 px-2 py-0.5 rounded font-bold transition-colors">
+                            + 新增編號
+                        </button>
+                    </div>
+                    <select id="modal-var" class="w-full border border-slate-300 bg-white rounded-lg p-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none shadow-sm"></select>
+                </div>
+
+                <div id="modal-pv-section" class="hidden">
+                    <label class="block text-xs font-bold text-slate-500 mb-1.5" id="modal-pv-label">設定值 (PV)</label>
+                    <input type="number" id="modal-pv" class="w-full border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none shadow-sm" min="1" value="30">
+                    <p class="text-[10px] text-slate-400 mt-1" id="modal-pv-hint"></p>
+                </div>
+
+                <div id="modal-vline-section" class="mt-1 hidden">
+                    <label class="flex items-center gap-2 text-xs font-bold text-slate-700 bg-slate-50 p-2.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors select-none">
+                        <input type="checkbox" id="modal-vline" class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500">
+                        <i data-lucide="git-branch-plus" class="w-4 h-4 text-slate-500"></i> 
+                        向下並聯 (與下一行導線相連)
+                    </label>
+                    <p class="text-[10px] text-slate-400 mt-1 ml-1">勾選後可在左側產生垂直分接線，構成 OR 並聯迴路。</p>
+                </div>
+
+                <div class="mt-3 flex flex-wrap gap-2 justify-end pt-3 border-t border-slate-100">
+                    <button onclick="insertRowBelow()" class="px-3 py-2 bg-slate-100 text-slate-700 rounded-lg font-bold text-xs hover:bg-slate-200 border border-slate-200 w-full sm:w-auto transition-colors">向下插入空白列</button>
+                    <button onclick="deleteCell()" class="px-3 py-2 bg-rose-50 text-rose-700 rounded-lg font-bold text-xs hover:bg-rose-100 border border-rose-200 transition-colors">刪除元件</button>
+                    <button onclick="saveCell()" class="px-4 py-2 bg-blue-600 text-white rounded-lg font-bold text-xs hover:bg-blue-700 shadow-sm transition-colors">儲存套用</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 任務說明 Modal -->
+    <div id="task-info-modal" class="fixed inset-0 bg-slate-900/40 hidden items-center justify-center z-[60] backdrop-blur-sm">
+        <div class="bg-white rounded-2xl shadow-2xl w-[32rem] max-w-full overflow-hidden border border-slate-200 transform transition-all">
+            <div class="bg-blue-600 px-5 py-4 flex justify-between items-center text-white">
+                <h3 class="font-bold flex items-center gap-2 text-base"><i data-lucide="info" class="w-5 h-5"></i> <span id="task-info-title">任務說明</span></h3>
+                <button onclick="closeTaskInfo()" class="hover:text-blue-200 transition-colors"><i data-lucide="x" class="w-6 h-6"></i></button>
+            </div>
+            <div class="p-6 flex flex-col gap-4 bg-slate-50">
+                <div id="task-info-content" class="text-sm text-slate-700 leading-relaxed space-y-3 bg-white p-4 rounded-xl shadow-sm border border-slate-200 overflow-y-auto max-h-[60vh]"></div>
+                <div class="mt-2 flex justify-end">
+                    <button onclick="closeTaskInfo()" class="px-6 py-2 bg-blue-600 text-white rounded-lg font-bold text-xs hover:bg-blue-700 shadow-sm transition-colors">了解</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 自訂提示視窗 -->
+    <div id="custom-dialog" class="fixed inset-0 bg-slate-900/40 hidden items-center justify-center z-[70] backdrop-blur-sm">
+        <div class="bg-white rounded-2xl shadow-2xl w-80 overflow-hidden border border-slate-200 transform transition-all flex flex-col">
+            <div class="bg-slate-900 px-4 py-3 text-white font-bold text-sm flex items-center gap-2">
+                <i data-lucide="bell" class="w-4 h-4 text-amber-400"></i> <span id="dialog-title">系統提示</span>
+            </div>
+            <div class="p-5 text-xs text-slate-700 font-medium whitespace-pre-wrap leading-relaxed" id="dialog-msg"></div>
+            <div class="px-5 py-3 bg-slate-50 flex justify-end gap-2 border-t border-slate-200" id="dialog-buttons"></div>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        // --- PLC 核心狀態 ---
+        let ROWS = 8;
+        const COLS = 6; 
+        let isRunning = false;
+        let currentScenario = 'traffic';
+        let scanInterval = null;
+
+        // 暫存器狀態 (Registers) - 支援動態擴充
+        let IO = {
+            X: [false, false, false, false], 
+            Y: [false, false, false, false], 
+            M: [false, false, false, false, false, false, false, false], // 預設 M0~M7
+            T: [
+                { val: false, cv: 0, pv: 30 },
+                { val: false, cv: 0, pv: 30 },
+                { val: false, cv: 0, pv: 30 }
+            ],
+            C: [
+                { val: false, cv: 0, pv: 5, lastPwr: false },
+                { val: false, cv: 0, pv: 5, lastPwr: false },
+                { val: false, cv: 0, pv: 5, lastPwr: false }
+            ],
+            D: [
+                { cv: 0 },
+                { cv: 0 },
+                { cv: 0 }
+            ]
+        };
+
+        // 確保指定類型的暫存器至少有 minCount 個 (動態擴充核心函式)
+        function ensureRegisterCapacity(type, index) {
+            if (index < 0) return;
+            if (type === 'M') {
+                while (IO.M.length <= index) IO.M.push(false);
+            } else if (type === 'T') {
+                while (IO.T.length <= index) IO.T.push({ val: false, cv: 0, pv: 30 });
+            } else if (type === 'C') {
+                while (IO.C.length <= index) IO.C.push({ val: false, cv: 0, pv: 5, lastPwr: false });
+            } else if (type === 'D') {
+                while (IO.D.length <= index) IO.D.push({ cv: 0 });
+            }
+        }
+
+        // 從監控面板手動新增暫存器
+        function addRegister(type) {
+            if (isRunning) {
+                showDialog("系統運轉中", "請先切換至 STOP 模式再新增暫存器！", "alert");
+                return;
+            }
+            const nextIdx = IO[type].length;
+            if (nextIdx >= 32) {
+                showDialog("已達上限", `${type} 暫存器最多支援 32 個 (${type}0 ~ ${type}31)。`, "alert");
+                return;
+            }
+            ensureRegisterCapacity(type, nextIdx);
+            updateIOPanelVisuals();
+        }
+
+        let inputTimeouts = {};
+
+        // 階梯圖網格資料結構
+        let grid = Array(ROWS).fill().map(() => Array(COLS).fill().map(() => ({ type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false })));
+
+        // 情境動畫實體變數
+        let conveyorBoxPos = -50;
+        let parkingCount = 0;
+        let doorPos = 100; 
+        let sortingBoxPos = -50;
+        let sortingBoxY = 0;
+        let sortingBoxType = 1; 
+        let sortingState = 'main'; 
+
+        let eggPos = -30;
+        let eggY = 0;
+        let eggIsDefective = false;
+        let eggBoxX = 0;
+
+        function showDialog(title, msg, type = 'alert', onConfirm = null) {
+            document.getElementById('dialog-title').innerText = title;
+            document.getElementById('dialog-msg').innerText = msg;
+            const btnContainer = document.getElementById('dialog-buttons');
+            btnContainer.innerHTML = '';
+
+            if (type === 'confirm') {
+                const cancelBtn = document.createElement('button');
+                cancelBtn.className = "px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg font-bold text-xs hover:bg-slate-200 transition-colors border border-slate-200";
+                cancelBtn.innerText = "取消";
+                cancelBtn.onclick = closeDialog;
+                
+                const confirmBtn = document.createElement('button');
+                confirmBtn.className = "px-3 py-1.5 bg-blue-600 text-white rounded-lg font-bold text-xs hover:bg-blue-700 shadow-sm transition-colors";
+                confirmBtn.innerText = "確定";
+                confirmBtn.onclick = () => { closeDialog(); if(onConfirm) onConfirm(); };
+                
+                btnContainer.appendChild(cancelBtn);
+                btnContainer.appendChild(confirmBtn);
+            } else {
+                const okBtn = document.createElement('button');
+                okBtn.className = "px-4 py-1.5 bg-blue-600 text-white rounded-lg font-bold text-xs hover:bg-blue-700 transition-colors shadow-sm";
+                okBtn.innerText = "了解";
+                okBtn.onclick = closeDialog;
+                btnContainer.appendChild(okBtn);
+            }
+
+            document.getElementById('custom-dialog').classList.remove('hidden');
+            document.getElementById('custom-dialog').classList.add('flex');
+        }
+
+        function closeDialog() {
+            document.getElementById('custom-dialog').classList.add('hidden');
+            document.getElementById('custom-dialog').classList.remove('flex');
+        }
+
+        window.onload = function() {
+            renderGrid(true); 
+            renderIOPanel();
+            changeScenario(); 
+            requestAnimationFrame(updateScenarioAnimations);
+        };
+
+        function setMode(mode) {
+            const btnRun = document.getElementById('btn-run');
+            const btnStop = document.getElementById('btn-stop');
+            
+            if (mode === 'RUN') {
+                isRunning = true;
+                btnRun.className = "px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 text-white shadow-md transition-all flex items-center gap-1";
+                btnStop.className = "px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1";
+                if (!scanInterval) scanInterval = setInterval(plcScan, 100);
+            } else {
+                isRunning = false;
+                btnStop.className = "px-4 py-1.5 rounded-lg text-xs font-bold bg-rose-500 text-white shadow-md transition-all flex items-center gap-1";
+                btnRun.className = "px-4 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1";
+                if (scanInterval) { clearInterval(scanInterval); scanInterval = null; }
+                
+                resetNonRetentiveRegs();
+                resetSimulationState();
+                simulateSensors();
+                
+                for (let r = 0; r < ROWS; r++) {
+                    for (let c = 0; c < COLS; c++) {
+                        grid[r][c].powerIn = false;
+                        grid[r][c].powerOut = false;
+                        grid[r][c]._lastPowerIn = false;
+                    }
+                }
+                updateIOPanelVisuals();
+                renderGrid(); 
+            }
+        }
+
+        function resetNonRetentiveRegs() {
+            for(let i=0; i<IO.X.length; i++) IO.X[i] = false;
+            for(let i=0; i<IO.Y.length; i++) IO.Y[i] = false;
+            for(let i=0; i<IO.M.length; i++) IO.M[i] = false;
+            for(let i=0; i<IO.T.length; i++) {
+                IO.T[i].cv = 0;      
+                IO.T[i].val = false;
+            }
+            for(let i=0; i<IO.C.length; i++) {
+                IO.C[i].cv = 0;      
+                IO.C[i].val = false;
+                IO.C[i].lastPwr = false;
+            }
+            for(let i=0; i<IO.D.length; i++) {
+                IO.D[i].cv = 0;      
+            }
+        }
+
+        function resetSimulationState() {
+            conveyorBoxPos = -50;
+            doorPos = 100;
+            sortingBoxPos = -50;
+            sortingBoxY = 0;
+            sortingState = 'main';
+            sortingBoxType = 1; 
+            parkingCount = 0;
+            eggPos = -30;
+            eggY = 0;
+            eggIsDefective = false;
+            eggBoxX = 0;
+        }
+
+        function plcScan() {
+            if (!isRunning) return;
+            simulateSensors();
+
+            let powerIn = Array(ROWS).fill().map(() => Array(COLS).fill(false));
+            let powerOut = Array(ROWS).fill().map(() => Array(COLS).fill(false));
+            
+            let nextY = Array(IO.Y.length).fill(false);
+            let nextM = Array(IO.M.length).fill(false);
+            let nextT_Pwr = Array(IO.T.length).fill(false);
+            let rstC = Array(IO.C.length).fill(false);
+
+            for (let r = 0; r < ROWS; r++) powerIn[r][0] = true;
+
+            for (let c = 0; c < COLS; c++) {
+                
+                let changed = true;
+                while(changed) {
+                    changed = false;
+                    for(let r = 0; r < ROWS - 1; r++) {
+                        if (grid[r][c].vLine) {
+                            let combined = powerIn[r][c] || powerIn[r+1][c];
+                            if (powerIn[r][c] !== combined || powerIn[r+1][c] !== combined) {
+                                powerIn[r][c] = combined;
+                                powerIn[r+1][c] = combined;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+
+                for (let r = 0; r < ROWS; r++) {
+                    let cell = grid[r][c];
+                    cell.powerIn = powerIn[r][c];
+                    let out = false;
+
+                    if (c < COLS - 1) { 
+                        if (cell.type === 'EMPTY') out = false;
+                        else if (cell.type === 'LINE') out = powerIn[r][c];
+                        else if (cell.type === 'NO') out = powerIn[r][c] && getRegVal(cell.var);
+                        else if (cell.type === 'NC') out = powerIn[r][c] && !getRegVal(cell.var);
+                        else if (cell.type === 'CMP') out = powerIn[r][c] && (getRegVal(cell.var) >= cell.pv);
+                        
+                        powerOut[r][c] = out;
+                        cell.powerOut = out;
+                        powerIn[r][c+1] = out; 
+                    } else { 
+                        out = false; 
+                        powerOut[r][c] = false;
+                        cell.powerOut = false;
+                        let pwr = powerIn[r][c];
+                        let risingEdge = pwr && !cell._lastPowerIn;
+                        
+                        if (pwr) {
+                            if (cell.type === 'OUT' && cell.var) {
+                                let idx = parseInt(cell.var.substring(1));
+                                if (cell.var.startsWith('Y')) nextY[idx] = true;
+                                if (cell.var.startsWith('M')) {
+                                    ensureRegisterCapacity('M', idx);
+                                    if (nextM.length <= idx) nextM.length = idx + 1;
+                                    nextM[idx] = true;
+                                }
+                            } else if (cell.type === 'RST' && cell.var) {
+                                let idx = parseInt(cell.var.substring(1));
+                                if (cell.var.startsWith('C')) {
+                                    ensureRegisterCapacity('C', idx);
+                                    rstC[idx] = true;
+                                }
+                                if (cell.var.startsWith('D')) {
+                                    ensureRegisterCapacity('D', idx);
+                                    IO.D[idx].cv = 0;
+                                }
+                            }
+                        }
+                        
+                        if (cell.type === 'TIM' && cell.var) {
+                            let idx = parseInt(cell.var.substring(1));
+                            ensureRegisterCapacity('T', idx);
+                            if (nextT_Pwr.length <= idx) nextT_Pwr.length = idx + 1;
+                            nextT_Pwr[idx] = nextT_Pwr[idx] || pwr;
+                        } else if (cell.type === 'CNT' && cell.var) {
+                            let idx = parseInt(cell.var.substring(1));
+                            ensureRegisterCapacity('C', idx);
+                            if (risingEdge && !rstC[idx]) {
+                                IO.C[idx].cv++;
+                                if (IO.C[idx].cv >= IO.C[idx].pv) IO.C[idx].val = true;
+                            }
+                        } else if (cell.type === 'INC' && cell.var) {
+                            let idx = parseInt(cell.var.substring(1));
+                            ensureRegisterCapacity('D', idx);
+                            if (risingEdge) IO.D[idx].cv++;
+                        } else if (cell.type === 'DEC' && cell.var) {
+                            let idx = parseInt(cell.var.substring(1));
+                            ensureRegisterCapacity('D', idx);
+                            if (risingEdge) {
+                                IO.D[idx].cv = Math.max(0, IO.D[idx].cv - 1);
+                            }
+                        }
+
+                        cell._lastPowerIn = pwr;
+                    }
+                }
+            }
+
+            for (let i = 0; i < IO.T.length; i++) {
+                if (nextT_Pwr[i]) {
+                    IO.T[i].cv += 1;
+                    if (IO.T[i].cv >= IO.T[i].pv) {
+                        IO.T[i].cv = IO.T[i].pv;
+                        IO.T[i].val = true;
+                    }
+                } else {
+                    IO.T[i].cv = 0;
+                    IO.T[i].val = false;
+                }
+            }
+
+            for (let i = 0; i < IO.C.length; i++) {
+                if (rstC[i]) {
+                    IO.C[i].cv = 0;
+                    IO.C[i].val = false;
+                }
+            }
+
+            IO.Y = nextY;
+            IO.M = nextM;
+
+            updateIOPanelVisuals();
+            renderGrid(); 
+        }
+
+        function getRegVal(varName) {
+            if (!varName) return false;
+            let type = varName.charAt(0);
+            let idx = parseInt(varName.substring(1));
+            ensureRegisterCapacity(type, idx);
+            if (type === 'X') return IO.X[idx] || false;
+            if (type === 'Y') return IO.Y[idx] || false;
+            if (type === 'M') return IO.M[idx] || false;
+            if (type === 'T') return IO.T[idx] ? IO.T[idx].val : false;
+            if (type === 'C') return IO.C[idx] ? IO.C[idx].val : false;
+            if (type === 'D') return IO.D[idx] ? IO.D[idx].cv : 0;
+            return false;
+        }
+
+        function toggleX(idx) {
+            IO.X[idx] = !IO.X[idx];
+            if (!isRunning) updateIOPanelVisuals();
+        }
+
+        function setInput(varName, state) {
+            let idx = parseInt(varName.substring(1));
+            if (state) {
+                if (inputTimeouts[idx]) {
+                    clearTimeout(inputTimeouts[idx]);
+                    inputTimeouts[idx] = null;
+                }
+                IO.X[idx] = true;
+                if (!isRunning) updateIOPanelVisuals();
+            } else {
+                inputTimeouts[idx] = setTimeout(() => {
+                    IO.X[idx] = false;
+                    if (!isRunning) updateIOPanelVisuals();
+                    inputTimeouts[idx] = null;
+                }, 150);
+            }
+        }
+
+        function changeScenario() {
+            setMode('STOP');
+            currentScenario = document.getElementById('scenario-select').value;
+            
+            document.querySelectorAll('.scene-container').forEach(el => el.classList.add('hidden'));
+            document.getElementById(`scene-${currentScenario}`).classList.remove('hidden');
+
+            resetScenario();
+        }
+
+        function simulateSensors() {
+            if (currentScenario === 'door') {
+                if (IO.Y[0] && !IO.Y[1]) { doorPos -= 2; }
+                else if (IO.Y[1] && !IO.Y[0]) { doorPos += 2; }
+                
+                if (doorPos <= 0) doorPos = 0;
+                if (doorPos >= 100) doorPos = 100;
+
+                IO.X[2] = (doorPos === 0);   
+                IO.X[3] = (doorPos === 100); 
+            }
+            else if (currentScenario === 'conveyor') {
+                if (IO.Y[0]) {
+                    conveyorBoxPos += 5;
+                    if (conveyorBoxPos > document.getElementById('belt').offsetWidth) {
+                        conveyorBoxPos = -50;
+                    }
+                }
+                let beltWidth = document.getElementById('belt').offsetWidth;
+                let center = beltWidth / 2;
+                if (conveyorBoxPos > center - 40 && conveyorBoxPos < center + 10) {
+                    IO.X[0] = true;
+                } else {
+                    IO.X[0] = false;
+                }
+            }
+            else if (currentScenario === 'sorting') {
+                if (IO.Y[0]) {
+                    sortingBoxPos += 4; 
+                    let splitPoint = document.getElementById('scene-sorting').offsetWidth / 2;
+
+                    if (sortingState === 'main') {
+                        if (sortingBoxPos >= splitPoint - 24) { 
+                            sortingState = IO.Y[1] ? 'branchB' : 'branchA';
+                        }
+                    } else if (sortingState === 'branchB') {
+                        sortingBoxY += 4 * 0.267; 
+                    }
+                    
+                    if (sortingBoxPos > document.getElementById('scene-sorting').offsetWidth + 60) {
+                        sortingBoxPos = -60;
+                        sortingBoxY = 0;
+                        sortingState = 'main';
+                        sortingBoxType = Math.random() > 0.5 ? 1 : 0; 
+                    }
+                }
+
+                let sensorX = document.getElementById('scene-sorting').offsetWidth / 3;
+                let boxWidth = 48;
+                
+                if (sortingBoxPos + boxWidth > sensorX - 10 && sortingBoxPos < sensorX + 10 && sortingState === 'main') {
+                    IO.X[0] = true; 
+                    IO.X[1] = (sortingBoxType === 1);
+                } else {
+                    IO.X[0] = false;
+                    IO.X[1] = false;
+                }
+            }
+            else if (currentScenario === 'egg') {
+                if (IO.Y[2]) eggBoxX += 3;
+                else eggBoxX = 0;
+
+                if (IO.Y[0]) eggPos += 2;
+
+                let beltW = document.getElementById('scene-egg').offsetWidth;
+                let sensorLoc = beltW * 0.45;
+
+                if (eggPos >= sensorLoc - 12 && eggPos <= sensorLoc - 8 && eggY === 0) {
+                    IO.X[0] = true;
+                    IO.X[1] = eggIsDefective;
+                } else {
+                    IO.X[0] = false;
+                    IO.X[1] = false;
+                }
+
+                if (IO.Y[1] && eggPos >= sensorLoc - 20 && eggPos <= sensorLoc + 10) {
+                    eggY += 5; 
+                }
+
+                if (eggY > 60 || eggPos > beltW * 0.8) {
+                    eggPos = -30;
+                    eggY = 0;
+                    eggIsDefective = Math.random() > 0.6;
+                }
+            }
+        }
+
+        function updateScenarioAnimations() {
+            if (currentScenario === 'traffic') {
+                document.getElementById('tl-red').className = `w-16 h-16 rounded-full border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs ${IO.Y[0] ? 'bg-rose-500 text-white shadow-[0_0_15px_rgba(244,63,94,0.8)] border-rose-600' : 'bg-slate-200 text-slate-400'}`;
+                document.getElementById('tl-yellow').className = `w-16 h-16 rounded-full border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs ${IO.Y[1] ? 'bg-amber-400 text-white shadow-[0_0_15px_rgba(251,191,36,0.8)] border-amber-500' : 'bg-slate-200 text-slate-400'}`;
+                document.getElementById('tl-green').className = `w-16 h-16 rounded-full border-2 border-slate-300 shadow-inner transition-all duration-200 flex items-center justify-center font-bold text-xs ${IO.Y[2] ? 'bg-emerald-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.8)] border-emerald-600' : 'bg-slate-200 text-slate-400'}`;
+            }
+            else if (currentScenario === 'door') {
+                const door = document.getElementById('roller-door');
+                door.style.height = `${doorPos}%`;
+
+                document.getElementById('door-light-up').className = `w-5 h-5 rounded-full border transition-all ${IO.Y[2] ? 'bg-emerald-500 border-emerald-600 shadow-[0_0_8px_#10b981]' : 'bg-slate-200 border-slate-300'}`;
+                document.getElementById('door-light-down').className = `w-5 h-5 rounded-full border transition-all ${IO.Y[3] ? 'bg-amber-400 border-amber-500 shadow-[0_0_8px_#f59e0b]' : 'bg-slate-200 border-slate-300'}`;
+
+                document.getElementById('door-ls-up').className = `w-2.5 h-2.5 rounded-full transition-colors ${IO.X[2] ? 'bg-rose-500 shadow-[0_0_5px_red]' : 'bg-slate-300'}`;
+                document.getElementById('door-ls-down').className = `w-2.5 h-2.5 rounded-full transition-colors ${IO.X[3] ? 'bg-rose-500 shadow-[0_0_5px_red]' : 'bg-slate-300'}`;
+            }
+            else if (currentScenario === 'conveyor') {
+                const belt = document.getElementById('belt');
+                if (IO.Y[0]) belt.classList.add('running');
+                else belt.classList.remove('running');
+                
+                document.getElementById('box').style.transform = `translateX(${conveyorBoxPos}px)`;
+                
+                const sensorLight = document.getElementById('sensor-light');
+                const sensorBeam = document.getElementById('sensor-beam');
+                if (IO.X[0]) {
+                    sensorLight.className = "w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_8px_red]";
+                    sensorBeam.classList.remove('hidden');
+                } else {
+                    sensorLight.className = "w-2.5 h-2.5 rounded-full bg-slate-300";
+                    sensorBeam.classList.add('hidden');
+                }
+            }
+            else if (currentScenario === 'sorting') {
+                const beltMain = document.getElementById('sorting-belt-main');
+                const beltA = document.getElementById('sorting-belt-a');
+                const beltB = document.getElementById('sorting-belt-b');
+                
+                if (IO.Y[0]) {
+                    beltMain.classList.add('running');
+                    beltA.classList.add('running');
+                    beltB.classList.add('running');
+                } else {
+                    beltMain.classList.remove('running');
+                    beltA.classList.remove('running');
+                    beltB.classList.remove('running');
+                }
+
+                const box = document.getElementById('sorting-box');
+                let h = sortingBoxType === 1 ? 48 : 24;
+                let mt = sortingBoxType === 1 ? -24 : 0;
+                let rot = sortingState === 'branchB' ? 15 : 0;
+                
+                box.style.height = `${h}px`;
+                box.style.marginTop = `${mt}px`;
+                box.style.transform = `translate(${sortingBoxPos}px, ${sortingBoxY}px) rotate(${rot}deg)`;
+
+                const gate = document.getElementById('sorting-gate');
+                if (IO.Y[1]) { 
+                    gate.style.transform = 'rotate(25deg)';
+                    gate.className = 'absolute top-1/2 left-1/2 w-2 h-16 bg-emerald-500 origin-top shadow-md -mt-8 transition-all duration-300 z-20 rounded-full border border-emerald-700';
+                } else {
+                    gate.style.transform = 'rotate(0deg)';
+                    gate.className = 'absolute top-1/2 left-1/2 w-2 h-16 bg-blue-600 origin-top shadow-md -mt-8 transition-all duration-300 z-20 rounded-full border border-blue-800';
+                }
+
+                document.getElementById('sensor-x0-light').className = `w-2.5 h-2.5 rounded-full border ${IO.X[0] ? 'bg-rose-500 border-rose-600 shadow-[0_0_8px_red]' : 'bg-slate-300 border-slate-400'}`;
+                document.getElementById('sensor-x1-light').className = `w-2.5 h-2.5 rounded-full border ${IO.X[1] ? 'bg-rose-500 border-rose-600 shadow-[0_0_8px_red]' : 'bg-slate-300 border-slate-400'}`;
+            }
+            else if (currentScenario === 'egg') {
+                const belt = document.getElementById('egg-belt-main');
+                if (IO.Y[0]) belt.classList.add('running');
+                else belt.classList.remove('running');
+
+                const egg = document.getElementById('the-egg');
+                egg.style.transform = `translate(${eggPos}px, ${eggY}px)`;
+                
+                const crack = document.getElementById('egg-crack');
+                if (eggIsDefective) crack.classList.remove('hidden');
+                else crack.classList.add('hidden');
+
+                const pusher = document.getElementById('egg-pusher');
+                if (IO.Y[1]) {
+                    pusher.style.transform = 'translateX(-50%) scaleY(2.5)';
+                    pusher.className = "absolute top-1/2 left-[45%] w-3 h-10 bg-blue-600 border border-blue-800 origin-top -mt-16 z-20 transition-transform duration-200 shadow-sm rounded-b-sm";
+                } else {
+                    pusher.style.transform = 'translateX(-50%) scaleY(1)';
+                    pusher.className = "absolute top-1/2 left-[45%] w-3 h-10 bg-blue-500 border border-blue-700 origin-top -mt-16 z-20 transition-transform duration-200 shadow-sm rounded-b-sm";
+                }
+
+                const box = document.getElementById('egg-box-container');
+                box.style.transform = `translateX(${eggBoxX}px)`;
+                document.getElementById('egg-box-count').innerText = IO.C[1].cv;
+
+                document.getElementById('egg-x0-light').className = `w-2.5 h-2.5 rounded-full shadow-inner ${IO.X[0] ? 'bg-rose-500 shadow-[0_0_8px_red]' : 'bg-slate-300'}`;
+                document.getElementById('egg-x1-light').className = `w-2.5 h-2.5 rounded-full shadow-inner ${IO.X[1] ? 'bg-rose-500 shadow-[0_0_8px_red]' : 'bg-slate-300'}`;
+                
+                const sensorBeam = document.getElementById('egg-sensor-beam');
+                if (IO.X[0]) {
+                    sensorBeam.className = "absolute top-1/2 left-[45%] -translate-x-1/2 w-0.5 h-16 bg-rose-500/80 -mt-6 z-10 transition-colors shadow-[0_0_5px_red]";
+                } else {
+                    sensorBeam.className = "absolute top-1/2 left-[45%] -translate-x-1/2 w-0.5 h-16 bg-rose-500/20 -mt-6 z-10 transition-colors";
+                }
+            }
+            else if (currentScenario === 'parking') {
+                parkingCount = IO.D[0].cv;
+                document.getElementById('parking-display').innerText = Math.max(0, parkingCount).toString().padStart(2, '0');
+                document.getElementById('parking-full-light').className = `w-3.5 h-3.5 rounded-full border ${IO.Y[0] ? 'bg-rose-500 border-rose-600 shadow-[0_0_8px_red]' : 'bg-slate-300 border-slate-400'}`;
+                
+                const gate = document.getElementById('gate-bar');
+                const gateLight = document.getElementById('gate-light');
+                if (IO.Y[1]) {
+                    gate.style.transform = 'rotate(-90deg)';
+                    gateLight.className = 'w-3 h-3 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]';
+                } else {
+                    gate.style.transform = 'rotate(0deg)';
+                    gateLight.className = 'w-3 h-3 rounded-full bg-rose-500 shadow-[0_0_8px_red]';
+                }
+            }
+            requestAnimationFrame(updateScenarioAnimations);
+        }
+
+        function renderIOPanel() {
+            let px = document.getElementById('panel-x');
+            let py = document.getElementById('panel-y');
+            px.innerHTML = ''; py.innerHTML = '';
+            
+            for(let i=0; i<4; i++) {
+                px.innerHTML += `
+                    <div class="flex flex-col items-center gap-1 cursor-pointer hover:scale-105 transition-transform" onclick="toggleX(${i})">
+                        <div id="ind-x${i}" class="w-7 h-7 rounded-lg bg-slate-100 border border-slate-300 shadow-sm flex items-center justify-center text-xs font-bold text-slate-600 transition-all">X${i}</div>
+                    </div>`;
+                py.innerHTML += `
+                    <div class="flex flex-col items-center gap-1">
+                        <div id="ind-y${i}" class="w-7 h-7 rounded-lg bg-slate-100 border border-slate-300 shadow-sm flex items-center justify-center text-xs font-bold text-slate-600 transition-all">Y${i}</div>
+                    </div>`;
+            }
+            updateIOPanelVisuals();
+        }
+
+        function updateIOPanelVisuals() {
+            for(let i=0; i<4; i++) {
+                let ix = document.getElementById(`ind-x${i}`);
+                if(ix) {
+                    ix.className = `w-7 h-7 rounded-lg border text-xs font-bold transition-all flex items-center justify-center ${IO.X[i] ? 'bg-blue-600 border-blue-700 text-white shadow-[0_0_8px_rgba(37,99,235,0.6)]' : 'bg-slate-100 border-slate-300 text-slate-600'}`;
+                }
+                
+                let iy = document.getElementById(`ind-y${i}`);
+                if(iy) {
+                    iy.className = `w-7 h-7 rounded-lg border text-xs font-bold transition-all flex items-center justify-center ${IO.Y[i] ? 'bg-amber-500 border-amber-600 text-white shadow-[0_0_8px_rgba(245,158,11,0.6)]' : 'bg-slate-100 border-slate-300 text-slate-600'}`;
+                }
+            }
+
+            let pt = document.getElementById('panel-t');
+            pt.innerHTML = '';
+            for(let i=0; i<IO.T.length; i++) {
+                pt.innerHTML += `<div class="flex justify-between items-center border-b border-slate-100 last:border-0 pb-1 last:pb-0"><span class="${IO.T[i].val ? 'text-blue-600 font-bold' : 'text-slate-600'}">T${i}(${IO.T[i].pv / 10}s)</span> <span class="text-slate-500">${IO.T[i].cv} / ${IO.T[i].pv}</span></div>`;
+            }
+
+            let pc = document.getElementById('panel-c');
+            pc.innerHTML = '';
+            let maxCD = Math.max(IO.C.length, IO.D.length);
+            for(let i=0; i<maxCD; i++) {
+                let cHtml = i < IO.C.length 
+                    ? `<span class="${IO.C[i].val ? 'text-emerald-600 font-bold' : 'text-slate-600'}">C${i}(${IO.C[i].pv}): ${IO.C[i].cv}</span>` 
+                    : `<span></span>`;
+                let dHtml = i < IO.D.length 
+                    ? `<span class="text-indigo-600 font-bold">D${i}: ${IO.D[i].cv}</span>` 
+                    : `<span></span>`;
+                pc.innerHTML += `<div class="flex justify-between items-center border-b border-slate-100 last:border-0 pb-1 last:pb-0">${cHtml} ${dHtml}</div>`;
+            }
+        }
+
+        function renderGrid(rebuild = false) {
+            const board = document.getElementById('ladder-board');
+            
+            if (rebuild || board.children.length <= 2) {
+                board.innerHTML = `
+                    <div class="absolute left-0 top-0 bottom-0 w-1.5 bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.6)] z-10 pointer-events-none"></div>
+                    <div class="absolute right-0 top-0 bottom-0 w-1.5 bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.6)] z-10 pointer-events-none"></div>
+                `;
+
+                for (let r = 0; r < ROWS; r++) {
+                    let rowDiv = document.createElement('div');
+                    rowDiv.className = 'flex h-16 border-b border-slate-200 last:border-b-0 w-full pl-1.5 pr-1.5 relative';
+                    
+                    for (let c = 0; c < COLS; c++) {
+                        let cellDiv = document.createElement('div');
+                        cellDiv.id = `cell-${r}-${c}`;
+                        cellDiv.className = `flex-1 grid-cell flex items-center justify-center border-r border-slate-200/60 last:border-r-0 ${c===COLS-1 ? 'bg-slate-50/70' : ''}`;
+                        cellDiv.onclick = () => openModal(r, c);
+                        rowDiv.appendChild(cellDiv);
+                        grid[r][c]._lastHTML = '';
+                    }
+                    board.appendChild(rowDiv);
+                }
+            }
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    let cellDiv = document.getElementById(`cell-${r}-${c}`);
+                    if (cellDiv) {
+                        let newHTML = getCellHTML(grid[r][c], c);
+                        if (grid[r][c]._lastHTML !== newHTML) {
+                            cellDiv.innerHTML = newHTML;
+                            grid[r][c]._lastHTML = newHTML;
+                        }
+                    }
+                }
+            }
+        }
+
+        function getCellHTML(cell, c) {
+            let isOutputCol = (c === COLS - 1);
+            let pInClass = (isRunning && cell.powerIn) ? 'powered' : '';
+            let pOutClass = (isRunning && cell.powerOut) ? 'powered' : '';
+            
+            if (isOutputCol && cell.type !== 'EMPTY') pOutClass = pInClass;
+
+            let vLineHTML = '';
+            if (cell.vLine) {
+                let vPwr = (isRunning && cell.powerIn) ? 'bg-emerald-500 shadow-[0_0_6px_#10b981]' : 'bg-slate-300';
+                vLineHTML = `<div class="absolute top-1/2 left-[-2px] w-[3px] h-16 -mt-[1px] ${vPwr} z-20 transition-all border-x border-slate-400/30"></div>`;
+            }
+
+            if (cell.type === 'EMPTY') return vLineHTML;
+
+            let lineHTML = '';
+            if (cell.type === 'LINE') {
+                lineHTML = `<div class="absolute top-1/2 left-0 right-0 h-[2px] -mt-[1px] wire ${pInClass} z-0"></div>`;
+            } else {
+                lineHTML = `
+                    <div class="absolute top-1/2 left-0 w-1/2 h-[2px] -mt-[1px] wire ${pInClass} z-0"></div>
+                    <div class="absolute top-1/2 right-0 w-1/2 h-[2px] -mt-[1px] wire ${pOutClass} z-0"></div>
+                `;
+            }
+
+            let txtClass = (isRunning && (isOutputCol ? cell.powerIn : cell.powerOut)) ? 'text-powered' : 'text-slate-800';
+            let content = '';
+
+            if (cell.type === 'NO') {
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-1.5 pointer-events-none">
+                        <span class="text-[10px] font-bold mono mb-0.5 ${txtClass}">${cell.var}</span>
+                        <div class="flex items-center">
+                            <div class="w-1.5 h-5 bg-slate-700 mx-1 border border-slate-800 rounded-sm"></div>
+                            <div class="w-1.5 h-5 bg-slate-700 mx-1 border border-slate-800 rounded-sm"></div>
+                        </div>
+                    </div>`;
+            } else if (cell.type === 'NC') {
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-1.5 pointer-events-none">
+                        <span class="text-[10px] font-bold mono mb-0.5 ${txtClass}">${cell.var}</span>
+                        <div class="flex items-center relative">
+                            <div class="w-1.5 h-5 bg-slate-700 mx-1 border border-slate-800 rounded-sm"></div>
+                            <div class="absolute w-6 h-0.5 bg-slate-700 rotate-45 left-1/2 -ml-3"></div>
+                            <div class="w-1.5 h-5 bg-slate-700 mx-1 border border-slate-800 rounded-sm"></div>
+                        </div>
+                    </div>`;
+            } else if (cell.type === 'CMP') {
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-1.5 py-0.5 border ${txtClass === 'text-powered' ? 'border-emerald-500 bg-emerald-50' : 'border-slate-300'} rounded-md shadow-sm pointer-events-none">
+                        <span class="text-[9px] font-bold mono ${txtClass}">${cell.var}&ge;${cell.pv}</span>
+                    </div>`;
+            } else if (cell.type === 'OUT') {
+                let active = isRunning && cell.powerIn;
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-slate-50 px-2 pointer-events-none">
+                        <span class="text-[10px] font-bold mono mb-0.5 ${active ? 'text-amber-600' : 'text-slate-700'}">${cell.var}</span>
+                        <div class="w-6 h-6 rounded-full border-2 flex items-center justify-center bg-white ${active ? 'border-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.7)]' : 'border-slate-600'}">
+                            <span class="text-[8px] font-bold text-slate-500">OUT</span>
+                        </div>
+                    </div>`;
+            } else if (cell.type === 'RST') {
+                let active = isRunning && cell.powerIn;
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-slate-50 px-2 pointer-events-none">
+                        <span class="text-[10px] font-bold mono mb-0.5 ${active ? 'text-rose-600' : 'text-slate-700'}">[RST ${cell.var}]</span>
+                        <div class="w-6 h-6 rounded border-2 border-slate-600 bg-white flex items-center justify-center ${active ? 'border-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]' : ''}">
+                            <span class="text-[9px] font-bold ${active ? 'text-rose-600' : 'text-slate-600'}">R</span>
+                        </div>
+                    </div>`;
+            } else if (cell.type === 'TIM') {
+                let active = isRunning && cell.powerIn;
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-2 py-0.5 border pointer-events-none ${active ? 'border-blue-500 bg-blue-50 shadow-[0_0_8px_rgba(59,130,246,0.5)]' : 'border-blue-300'} rounded-md">
+                        <span class="text-[10px] font-bold mono ${active ? 'text-blue-600' : 'text-slate-700'}">TIM ${cell.var}</span>
+                        <span class="text-[9px] mono text-slate-500">K${cell.pv}</span>
+                    </div>`;
+            } else if (cell.type === 'CNT') {
+                let active = isRunning && cell.powerIn;
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-2 py-0.5 border pointer-events-none ${active ? 'border-emerald-500 bg-emerald-50 shadow-[0_0_8px_rgba(16,185,129,0.5)]' : 'border-emerald-300'} rounded-md">
+                        <span class="text-[10px] font-bold mono ${active ? 'text-emerald-600' : 'text-slate-700'}">CNT ${cell.var}</span>
+                        <span class="text-[9px] mono text-slate-500">K${cell.pv}</span>
+                    </div>`;
+            } else if (cell.type === 'INC' || cell.type === 'DEC') {
+                let active = isRunning && cell.powerIn;
+                let colorCls = cell.type === 'INC' ? 'indigo' : 'rose';
+                content = `
+                    <div class="relative z-10 flex flex-col items-center bg-white px-1.5 py-0.5 border pointer-events-none ${active ? `border-${colorCls}-500 bg-${colorCls}-50 shadow-sm` : `border-${colorCls}-300`} rounded-md">
+                        <span class="text-[10px] font-bold mono ${active ? `text-${colorCls}-600` : 'text-slate-700'}">${cell.type} ${cell.var}</span>
+                    </div>`;
+            }
+
+            return `${vLineHTML}${lineHTML}${content}`;
+        }
+
+        let editTarget = { r: 0, c: 0 };
+        const typesCondition = [
+            { id: 'NO', name: 'a接點 (NO)', icon: 'toggle-left' },
+            { id: 'NC', name: 'b接點 (NC)', icon: 'toggle-right' },
+            { id: 'CMP', name: '比較 (>= D)', icon: 'calculator' },
+            { id: 'LINE', name: '導線', icon: 'minus' }
+        ];
+        const typesOutput = [
+            { id: 'OUT', name: '輸出 (OUT)', icon: 'circle' },
+            { id: 'TIM', name: '計時器 (TIM)', icon: 'clock' },
+            { id: 'CNT', name: '計數器 (CNT)', icon: 'hash' },
+            { id: 'INC', name: '加一 (INC)', icon: 'plus-square' },
+            { id: 'DEC', name: '減一 (DEC)', icon: 'minus-square' },
+            { id: 'RST', name: '重置 (RST)', icon: 'rotate-ccw' }
+        ];
+        
+        let currentSelectedType = 'NO';
+
+        function openModal(r, c) {
+            if (isRunning) {
+                showDialog("系統運轉中", "請先點擊 STOP 切換至停止模式後再編輯階梯圖邏輯。", "alert");
+                return;
+            }
+            editTarget = { r, c };
+            let cell = grid[r][c];
+            let isOutputCol = (c === COLS - 1);
+            
+            let types = isOutputCol ? typesOutput : typesCondition;
+            currentSelectedType = cell.type === 'EMPTY' ? types[0].id : cell.type;
+            
+            let typesHtml = '';
+            types.forEach(t => {
+                let active = currentSelectedType === t.id;
+                typesHtml += `
+                    <div onclick="selectModalType('${t.id}')" class="cursor-pointer border rounded-lg p-2 flex flex-col items-center gap-1 transition-all ${active ? 'border-blue-600 bg-blue-50 text-blue-700 ring-1 ring-blue-500' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}">
+                        <i data-lucide="${t.icon}" class="w-4 h-4"></i>
+                        <span class="text-[10px] text-center font-bold">${t.name}</span>
+                    </div>`;
+            });
+            document.getElementById('modal-types').innerHTML = typesHtml;
+            lucide.createIcons();
+
+            updateModalForm();
+            
+            if (cell.var) document.getElementById('modal-var').value = cell.var;
+            if (cell.pv) document.getElementById('modal-pv').value = cell.pv;
+            document.getElementById('modal-vline').checked = cell.vLine || false;
+
+            document.getElementById('modal-vline-section').classList.toggle('hidden', r === ROWS - 1);
+
+            document.getElementById('editor-modal').classList.remove('hidden');
+            document.getElementById('editor-modal').classList.add('flex');
+        }
+
+        function selectModalType(typeId) {
+            currentSelectedType = typeId;
+            let isOutputCol = (editTarget.c === COLS - 1);
+            let types = isOutputCol ? typesOutput : typesCondition;
+            let typesHtml = '';
+            types.forEach(t => {
+                let active = currentSelectedType === t.id;
+                typesHtml += `
+                    <div onclick="selectModalType('${t.id}')" class="cursor-pointer border rounded-lg p-2 flex flex-col items-center gap-1 transition-all ${active ? 'border-blue-600 bg-blue-50 text-blue-700 ring-1 ring-blue-500' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}">
+                        <i data-lucide="${t.icon}" class="w-4 h-4"></i>
+                        <span class="text-[10px] text-center font-bold">${t.name}</span>
+                    </div>`;
+            });
+            document.getElementById('modal-types').innerHTML = typesHtml;
+            lucide.createIcons();
+            updateModalForm();
+        }
+
+        function updateModalForm() {
+            let varSec = document.getElementById('modal-var-section');
+            let pvSec = document.getElementById('modal-pv-section');
+            let varSel = document.getElementById('modal-var');
+            let addBtn = document.getElementById('btn-modal-add-var');
+            
+            varSec.classList.remove('hidden');
+            pvSec.classList.add('hidden');
+            addBtn.classList.add('hidden');
+            varSel.innerHTML = '';
+
+            // 產生動態編號陣列 helper
+            const genList = (prefix, count) => Array.from({length: count}, (_, i) => `${prefix}${i}`);
+
+            if (currentSelectedType === 'LINE' || currentSelectedType === 'EMPTY') {
+                varSec.classList.add('hidden');
+            } else if (currentSelectedType === 'NO' || currentSelectedType === 'NC') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = "+ 擴充 T / C / M 編號";
+                addBtn.onclick = () => {
+                    // 同時擴充 T, C, M 各一個，並保留目前選項
+                    let curVal = varSel.value;
+                    ensureRegisterCapacity('T', IO.T.length);
+                    ensureRegisterCapacity('C', IO.C.length);
+                    ensureRegisterCapacity('M', IO.M.length);
+                    updateModalForm();
+                    varSel.value = curVal;
+                    updateIOPanelVisuals();
+                };
+                populateOptions(varSel, [
+                    ...genList('X', IO.X.length),
+                    ...genList('Y', IO.Y.length),
+                    ...genList('M', IO.M.length),
+                    ...genList('T', IO.T.length),
+                    ...genList('C', IO.C.length)
+                ]);
+            } else if (currentSelectedType === 'CMP') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 D${IO.D.length}`;
+                addBtn.onclick = () => addVarFromModal('D');
+                populateOptions(varSel, genList('D', IO.D.length));
+                pvSec.classList.remove('hidden');
+                document.getElementById('modal-pv-label').innerText = '比較目標值 (K)';
+                document.getElementById('modal-pv-hint').innerText = '當 D 大於等於此設定值時，接點將導通';
+            } else if (currentSelectedType === 'OUT') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 M${IO.M.length}`;
+                addBtn.onclick = () => addVarFromModal('M');
+                populateOptions(varSel, [
+                    ...genList('Y', IO.Y.length),
+                    ...genList('M', IO.M.length)
+                ]);
+            } else if (currentSelectedType === 'TIM') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 T${IO.T.length}`;
+                addBtn.onclick = () => addVarFromModal('T');
+                populateOptions(varSel, genList('T', IO.T.length));
+                pvSec.classList.remove('hidden');
+                document.getElementById('modal-pv-label').innerText = '計時設定值 (PV)';
+                document.getElementById('modal-pv-hint').innerText = '1 單位 = 100ms (輸入 30 代表 3 秒)';
+            } else if (currentSelectedType === 'CNT') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 C${IO.C.length}`;
+                addBtn.onclick = () => addVarFromModal('C');
+                populateOptions(varSel, genList('C', IO.C.length));
+                pvSec.classList.remove('hidden');
+                document.getElementById('modal-pv-label').innerText = '計數設定值 (PV)';
+                document.getElementById('modal-pv-hint').innerText = '目標觸發次數';
+            } else if (currentSelectedType === 'INC' || currentSelectedType === 'DEC') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 D${IO.D.length}`;
+                addBtn.onclick = () => addVarFromModal('D');
+                populateOptions(varSel, genList('D', IO.D.length));
+            } else if (currentSelectedType === 'RST') {
+                addBtn.classList.remove('hidden');
+                addBtn.innerText = `+ 新增 C${IO.C.length} / D${IO.D.length}`;
+                addBtn.onclick = () => {
+                    let nextC = IO.C.length;
+                    ensureRegisterCapacity('C', nextC);
+                    ensureRegisterCapacity('D', IO.D.length);
+                    updateModalForm();
+                    varSel.value = `C${nextC}`;
+                    updateIOPanelVisuals();
+                };
+                populateOptions(varSel, [
+                    ...genList('C', IO.C.length),
+                    ...genList('D', IO.D.length)
+                ]);
+            }
+        }
+
+        // 在編輯視窗內直接新增並自動選取新編號
+        function addVarFromModal(prefix) {
+            if (!prefix) return;
+            let nextIdx = IO[prefix].length;
+            if (nextIdx >= 32) {
+                showDialog("已達上限", `${prefix} 最多支援 32 個 (${prefix}0 ~ ${prefix}31)。`, "alert");
+                return;
+            }
+            ensureRegisterCapacity(prefix, nextIdx);
+            updateModalForm();
+            document.getElementById('modal-var').value = `${prefix}${nextIdx}`;
+            updateIOPanelVisuals();
+        }
+
+        function populateOptions(select, arr) {
+            arr.forEach(val => { select.innerHTML += `<option value="${val}">${val}</option>`; });
+        }
+
+        function closeModal() {
+            document.getElementById('editor-modal').classList.add('hidden');
+            document.getElementById('editor-modal').classList.remove('flex');
+        }
+
+        function checkAndAdjustRows() {
+            while (ROWS > 8) {
+                let lastRowIdx = ROWS - 1;
+                let lastRowEmpty = true;
+                for (let c = 0; c < COLS; c++) {
+                    if (grid[lastRowIdx][c].type !== 'EMPTY' || grid[lastRowIdx][c].vLine) {
+                        lastRowEmpty = false;
+                        break;
+                    }
+                }
+                if (lastRowEmpty) {
+                    grid.pop();
+                    ROWS--;
+                } else {
+                    break;
+                }
+            }
+
+            let lastRowIdx = ROWS - 1;
+            let lastRowEmpty = true;
+            for (let c = 0; c < COLS; c++) {
+                if (grid[lastRowIdx][c].type !== 'EMPTY' || grid[lastRowIdx][c].vLine) {
+                    lastRowEmpty = false;
+                    break;
+                }
+            }
+            if (!lastRowEmpty) {
+                ROWS++;
+                grid.push(Array(COLS).fill().map(() => ({ type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false })));
+            }
+        }
+
+        function saveCell() {
+            let v = document.getElementById('modal-var').value;
+            let pv = parseInt(document.getElementById('modal-pv-label').parentElement.classList.contains('hidden') ? 0 : document.getElementById('modal-pv').value) || 0;
+            let vLine = document.getElementById('modal-vline').checked;
+            
+            grid[editTarget.r][editTarget.c] = {
+                type: currentSelectedType,
+                var: (currentSelectedType === 'LINE' || currentSelectedType === 'EMPTY') ? undefined : v,
+                pv: (currentSelectedType === 'TIM' || currentSelectedType === 'CNT' || currentSelectedType === 'CMP') ? pv : undefined,
+                vLine: vLine,
+                powerIn: false,
+                powerOut: false,
+                _lastHTML: '',
+                _lastPowerIn: false
+            };
+
+            if (v) {
+                let typePrefix = v.charAt(0);
+                let idx = parseInt(v.substring(1));
+                ensureRegisterCapacity(typePrefix, idx);
+                if (currentSelectedType === 'TIM') IO.T[idx].pv = pv;
+                if (currentSelectedType === 'CNT') IO.C[idx].pv = pv;
+            }
+
+            closeModal();
+            checkAndAdjustRows();
+            renderGrid(true); 
+            updateIOPanelVisuals();
+        }
+
+        function deleteCell() {
+            grid[editTarget.r][editTarget.c] = { type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false };
+            closeModal();
+            checkAndAdjustRows();
+            renderGrid(true); 
+        }
+
+        function insertRowBelow() {
+            if (isRunning) return;
+            grid.splice(editTarget.r + 1, 0, Array(COLS).fill().map(() => ({ type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false })));
+            ROWS = grid.length;
+            closeModal();
+            checkAndAdjustRows();
+            renderGrid(true);
+            updateIOPanelVisuals();
+        }
+
+        function clearGrid() {
+            if (isRunning) { showDialog("無法清除", "請先切換至 STOP 模式再清除畫布。", "alert"); return; }
+            showDialog("確認清除", "確定要清空畫布上的所有階梯圖邏輯嗎？此操作無法撤銷。", "confirm", () => {
+                ROWS = 8;
+                grid = Array(ROWS).fill().map(() => Array(COLS).fill().map(() => ({ type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false })));
+                renderGrid(true);
+            });
+        }
+
+        function saveToFile() {
+            if (isRunning) { showDialog("無法儲存", "請先切換至 STOP 模式！", "alert"); return; }
+            let defaultName = `plc_${currentScenario}_${new Date().getTime()}.json`;
+            
+            document.getElementById('dialog-title').innerText = "儲存階梯圖檔案";
+            document.getElementById('dialog-msg').innerHTML = `
+                <div class="flex flex-col gap-2 mt-1">
+                    <label class="text-xs font-bold text-slate-500">請輸入檔案名稱：</label>
+                    <input type="text" id="save-filename-input" value="${defaultName}" class="w-full border border-slate-300 rounded-lg p-2 text-xs font-bold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+            `;
+
+            const btnContainer = document.getElementById('dialog-buttons');
+            btnContainer.innerHTML = '';
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.className = "px-3 py-1.5 bg-slate-100 text-slate-700 rounded-lg font-bold text-xs hover:bg-slate-200 transition-colors border border-slate-200";
+            cancelBtn.innerText = "取消";
+            cancelBtn.onclick = () => { closeDialog(); };
+
+            const confirmBtn = document.createElement('button');
+            confirmBtn.className = "px-4 py-1.5 bg-emerald-600 text-white rounded-lg font-bold text-xs hover:bg-emerald-700 transition-colors shadow-sm";
+            confirmBtn.innerText = "確認儲存";
+            confirmBtn.onclick = () => {
+                let fileName = document.getElementById('save-filename-input').value.trim();
+                if (fileName === '') fileName = defaultName;
+                if (!fileName.endsWith('.json')) fileName += '.json';
+
+                const cleanGrid = grid.map(row => row.map(cell => {
+                    const { _lastHTML, _lastPowerIn, ...rest } = cell;
+                    return rest;
+                }));
+                const data = { version: "1.5", scenario: currentScenario, rows: ROWS, grid: cleanGrid };
+                
+                const jsonStr = JSON.stringify(data, null, 2);
+                const blob = new Blob([jsonStr], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileName;
+                
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                closeDialog();
+            };
+
+            btnContainer.appendChild(cancelBtn);
+            btnContainer.appendChild(confirmBtn);
+
+            document.getElementById('custom-dialog').classList.remove('hidden');
+            document.getElementById('custom-dialog').classList.add('flex');
+        }
+
+        function loadFromFile() {
+            if (isRunning) { showDialog("無法開啟檔案", "請先切換至 STOP 模式！", "alert"); return; }
+            document.getElementById('file-upload').click();
+        }
+
+        function handleFileUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    // 移除可能存在的 UTF-8 BOM 字元並解析 JSON
+                    const cleanText = e.target.result.replace(/^\uFEFF/, '').trim();
+                    const data = JSON.parse(cleanText);
+                    
+                    if (data && Array.isArray(data.grid)) {
+                        ROWS = data.rows || data.grid.length || 8;
+                        grid = data.grid.map(row => {
+                            let fullRow = Array(COLS).fill().map((_, cIdx) => {
+                                let cell = (row && row[cIdx]) ? row[cIdx] : { type: 'EMPTY', vLine: false };
+                                return { 
+                                    type: cell.type || 'EMPTY',
+                                    var: cell.var,
+                                    pv: cell.pv,
+                                    vLine: !!cell.vLine,
+                                    powerIn: false, 
+                                    powerOut: false, 
+                                    _lastHTML: '', 
+                                    _lastPowerIn: false 
+                                };
+                            });
+                            return fullRow;
+                        });
+                        
+                        if (data.scenario && document.querySelector(`#scenario-select option[value="${data.scenario}"]`)) {
+                            document.getElementById('scenario-select').value = data.scenario;
+                            currentScenario = data.scenario;
+                            document.querySelectorAll('.scene-container').forEach(el => el.classList.add('hidden'));
+                            const targetScene = document.getElementById(`scene-${currentScenario}`);
+                            if (targetScene) targetScene.classList.remove('hidden');
+                        }
+                        
+                        // 還原預設 3 組基礎容量，再依據檔案內容動態擴充
+                        IO.T = [
+                            { val: false, cv: 0, pv: 30 },
+                            { val: false, cv: 0, pv: 30 },
+                            { val: false, cv: 0, pv: 30 }
+                        ];
+                        IO.C = [
+                            { val: false, cv: 0, pv: 5, lastPwr: false },
+                            { val: false, cv: 0, pv: 5, lastPwr: false },
+                            { val: false, cv: 0, pv: 5, lastPwr: false }
+                        ];
+                        IO.D = [ { cv: 0 }, { cv: 0 }, { cv: 0 } ];
+                        IO.M = [false, false, false, false, false, false, false, false];
+
+                        for (let r = 0; r < ROWS; r++) {
+                            for (let c = 0; c < COLS; c++) {
+                                let cell = grid[r][c];
+                                if (cell.var) {
+                                    let prefix = cell.var.charAt(0);
+                                    let idx = parseInt(cell.var.substring(1));
+                                    if (!isNaN(idx)) {
+                                        ensureRegisterCapacity(prefix, idx);
+                                        if (cell.type === 'TIM' && cell.pv !== undefined) IO.T[idx].pv = cell.pv;
+                                        if (cell.type === 'CNT' && cell.pv !== undefined) IO.C[idx].pv = cell.pv;
+                                    }
+                                }
+                            }
+                        }
+
+                        resetNonRetentiveRegs();
+                        resetSimulationState();
+                        simulateSensors();
+
+                        checkAndAdjustRows();
+                        renderGrid(true);
+                        updateIOPanelVisuals();
+                        showDialog("載入成功", "階梯圖邏輯已成功匯入。", "alert");
+                    } else {
+                        showDialog("載入失敗", "檔案格式不正確（找不到有效的階梯圖網格資料）。", "alert");
+                    }
+                } catch (err) {
+                    console.error("JSON Parse Error:", err);
+                    showDialog("載入失敗", "讀取 JSON 檔案時發生錯誤：\n" + err.message, "alert");
+                }
+                event.target.value = '';
+            };
+            reader.onerror = function() {
+                showDialog("載入失敗", "無法讀取檔案內容，請確認檔案未損毀。", "alert");
+                event.target.value = '';
+            };
+            reader.readAsText(file, 'UTF-8');
+        }
+
+        function resetScenario() {
+            if (isRunning) setMode('STOP');
+            ROWS = 8;
+            grid = Array(ROWS).fill().map(() => Array(COLS).fill().map(() => ({ type: 'EMPTY', vLine: false, powerIn: false, powerOut: false, _lastHTML: '', _lastPowerIn: false })));
+            
+            IO.T = [
+                { val: false, cv: 0, pv: 30 },
+                { val: false, cv: 0, pv: 30 },
+                { val: false, cv: 0, pv: 30 }
+            ];
+            IO.C = [
+                { val: false, cv: 0, pv: 5, lastPwr: false },
+                { val: false, cv: 0, pv: 5, lastPwr: false },
+                { val: false, cv: 0, pv: 5, lastPwr: false }
+            ];
+            IO.D = [ { cv: 0 }, { cv: 0 }, { cv: 0 } ];
+            IO.M = [false, false, false, false, false, false, false, false];
+
+            resetNonRetentiveRegs();
+            resetSimulationState();
+            simulateSensors();
+
+            if (currentScenario === 'conveyor') IO.C[0].pv = 3;
+            else if (currentScenario === 'parking') IO.C[0].pv = 5;
+            else if (currentScenario === 'egg') {
+                IO.T[0].pv = 30;
+                IO.T[1].pv = 30;
+                IO.C[1].pv = 5;
+            }
+            
+            checkAndAdjustRows();
+            renderGrid(true); 
+            updateIOPanelVisuals();
+        }
+
+        const TASK_INFO = {
+            traffic: {
+                title: '紅綠燈系統 (Traffic Light)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">🚥 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>操作方式：</strong>完成階梯圖後點擊 <span class="bg-emerald-500 text-white px-1.5 py-0.5 rounded font-bold text-[10px]">RUN</span> 運轉，觸發 <strong>X0 開關</strong>。</li>
+                              <li><strong>作動邏輯：</strong>實現順序控制：綠燈(3 秒) ➔ 黃燈(1 秒) ➔ 紅燈 ➔ 循環/結束。</li>
+                          </ul>`
+            },
+            door: {
+                title: '鐵捲門控制 (Roller Door Controller)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">🚪 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>硬體設定：</strong>X2(上限位)與 X3(下限位)壓下時導通。設計時需利用 NC 接點切斷馬達。</li>
+                              <li><strong>上升控制：</strong>按 X0，馬達上升(Y0)並自保持，綠燈(Y2)亮起，碰到 X2 停止。</li>
+                              <li><strong>下降控制：</strong>按 X1，馬達下降(Y1)並自保持，黃燈(Y3)亮起，碰到 X3 停止。</li>
+                              <li><strong>互鎖安全：</strong>Y0 與 Y1 需加入電氣互鎖，避免雙向馬達同時開動。</li>
+                          </ul>`
+            },
+            conveyor: {
+                title: '輸送帶物料偵測 (Conveyor Sensor)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">📦 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>作動邏輯：</strong>按下 X1 啟動馬達 (Y0)。感測器 X0 偵測通過箱子，滿 3 箱後關閉馬達並點亮警示燈 Y1。</li>
+                          </ul>`
+            },
+            sorting: {
+                title: '物料分類系統 (Material Sorting)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">🔀 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>作動邏輯：</strong>物料高度區分：小型件(僅觸發 X0)直行；大型件(同時觸發 X0/X1)時，啟動閘門 Y1 分流。</li>
+                          </ul>`
+            },
+            egg: {
+                title: '雞蛋檢測分裝機 (Egg Crack Detector)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">🥚 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>檢測與剔除：</strong>主帶 Y0 常運轉。X0 有蛋、X1 偵測到裂痕時，Y0 暫停，氣壓推桿 Y1 啟動 3 秒剔除，瑕疵計數器 C0 加 1。</li>
+                              <li><strong>合格包裝：</strong>合格蛋(X0 通過、無 X1)使包裝計數 C1 加 1，滿 5 顆時啟動裝箱馬達 Y2。</li>
+                          </ul>`
+            },
+            parking: {
+                title: '停車場計數管理 (Parking Lot Manager)',
+                content: `<p class="font-bold text-blue-600 text-sm mb-2 border-b border-slate-200 pb-1">🚗 任務說明與控制邏輯</p>
+                          <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                              <li><strong>作動邏輯：</strong>利用 D0 紀錄車量數。進車 X0 觸發 INC、出車 X1 觸發 DEC。當 D0 >= 5 (CMP) 時亮滿車燈 Y0 並鎖定閘門。</li>
+                          </ul>`
+            }
+        };
+
+        function showTaskInfo() {
+            const info = TASK_INFO[currentScenario];
+            if(!info) return;
+            document.getElementById('task-info-title').innerText = info.title;
+            document.getElementById('task-info-content').innerHTML = info.content;
+            document.getElementById('task-info-modal').classList.remove('hidden');
+            document.getElementById('task-info-modal').classList.add('flex');
+            lucide.createIcons();
+        }
+
+        function closeTaskInfo() {
+            document.getElementById('task-info-modal').classList.add('hidden');
+            document.getElementById('task-info-modal').classList.remove('flex');
+        }
+    </script>
+</body>
+</html>
